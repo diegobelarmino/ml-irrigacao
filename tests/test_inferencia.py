@@ -12,8 +12,11 @@ class TestOLS:
     def test_inclinacao_e_intervalo(self, base):
         resultado = resumo_inferencia(ajustar_ols(base))
 
-        assert resultado.inclinacao == pytest.approx(200 / 3, rel=1e-9)
-        assert resultado.ic_inferior <= 200 / 3 <= resultado.ic_superior
+        inclinacao = 200 / 3
+        assert resultado.inclinacao == pytest.approx(inclinacao, rel=1e-9)
+        # O limite pode cair no último bit do float; a tolerância evita falso negativo.
+        assert resultado.ic_inferior <= inclinacao + 1e-9
+        assert resultado.ic_superior >= inclinacao - 1e-9
         assert resultado.significante is True
 
     def test_r2_ajustado(self, base):
