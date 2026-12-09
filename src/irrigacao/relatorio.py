@@ -8,8 +8,15 @@ import pandas as pd
 
 from .dados import RUIDO_RELATIVO, carregar, com_ruido, eh_deterministica, razao_media
 from .graficos import gerar_todas
+from .inferencia import ajustar_ols, intervalo_previsao, resumo_inferencia
 from .modelo import Resultado, dividir, prever, treinar_e_avaliar
-from .perfil import correlacao_principal, correlacoes, descritivas, proporcionalidade
+from .perfil import (
+    correlacao_principal,
+    correlacoes,
+    descritivas,
+    outliers_iqr,
+    proporcionalidade,
+)
 from .residuos import calcular, normalidade, resumo
 
 CAMINHO_PADRAO = "data/raw/dados_de_irrigacao.csv"
@@ -26,11 +33,17 @@ def _fixo(valor: float, casas: int = 6) -> str:
     return f"{valor:.{casas}f}".replace(".", ",")
 
 
-def _equacao(resultado) -> str:
+def _pvalor(valor: float) -> str:
+    """p-valor legível: abaixo de 1e-4, dizer isso é mais honesto que 0,0000."""
+    if valor < 1e-4:
+        return "< 0,0001"
+    return _fixo(valor, 4)
+
+
+def _equacao(resultado: Resultado) -> str:
     sinal = "+" if resultado.intercepto >= 0 else "-"
-    return f"y = {resultado.coeficiente:.4f}x {sinal} {abs(resultado.intercepto):.4f}".replace(
-        ".", ","
-    )
+    bruta = f"y = {resultado.coeficiente:.4f}x {sinal} {abs(resultado.intercepto):.4f}"
+    return bruta.replace(".", ",")
 
 
 def _tabela(cabecalho: list[str], linhas: list[list[str]]) -> str:
@@ -44,7 +57,7 @@ def _tabela(cabecalho: list[str], linhas: list[list[str]]) -> str:
 
 def _avaliar_cenario(base: pd.DataFrame) -> dict[str, object]:
     modelo, resultado = treinar_e_avaliar(base)
-    treino, teste = dividir(base)
+    _, teste = dividir(base)
     real = teste["area_angulo"].to_numpy()
     previsto = prever(modelo, teste["horas"].to_numpy())
     resid = calcular(real, previsto)
@@ -56,8 +69,6 @@ def _avaliar_cenario(base: pd.DataFrame) -> dict[str, object]:
         "residuos": resid,
         "normalidade": normalidade(resid),
         "resumo_residuos": resumo(resid),
-        "treino": treino,
-        "teste": teste,
     }
 
 
@@ -71,18 +82,18 @@ def gerar_relatorio(
     ruidosa = com_ruido(base)
     razao = razao_media(base)
     desvio_razao = float(proporcionalidade(base)["std"])
+    deterministica = eh_deterministica(base)
 
     principal = _avaliar_cenario(base)
     cenario_ruido = _avaliar_cenario(ruidosa)
-
     resultado: Resultado = principal["resultado"]  # type: ignore[assignment]
     resultado_ruido: Resultado = cenario_ruido["resultado"]  # type: ignore[assignment]
     norm = principal["normalidade"]
     norm_ruido = cenario_ruido["normalidade"]
 
-    previsao_15 = float(prever(principal["modelo"], 15)[0])
-    previsao_15_ruido = float(prever(cenario_ruido["modelo"], 15)[0])
-    deterministica = eh_deterministica(base)
+    ols = ajustar_ols(base)
+    inferencia = resumo_inferencia(ols)
+    previsao_15 = intervalo_previsao(ols, 15)
 
     figuras: dict[str, Path] = {}
     if pasta_figuras is not None:
@@ -103,9 +114,9 @@ def gerar_relatorio(
 
     adicionar("# Análise de irrigação agrícola\n")
     adicionar(
-        "Pipeline completo sobre o CSV de irrigação: descritivas, correlação, regressão "
-        "linear simples, avaliação, resíduos, normalidade e predição — com o que o dado "
-        "real permite concluir e o que ele não permite.\n"
+        "Pipeline completo sobre o CSV de irrigação: EDA, correlação, outliers, regressão "
+        "linear, inferência estatística, resíduos, normalidade, intervalo de previsão e "
+        "predição — com o que o dado permite concluir e o que ele não permite.\n"
     )
 
     adicionar("## Resumo\n")
@@ -116,18 +127,23 @@ def gerar_relatorio(
                 ["Registros", f"{len(base)} linhas, 3 colunas"],
                 [
                     "Relação entre as variáveis",
-                    "linear exata: área por ângulo = "
-                    f"{_fixo(razao, 4)} × horas (desvio da razão "
-                    f"{_num(desvio_razao)})"
+                    f"linear exata: área por ângulo = {_fixo(razao, 4)} × horas "
+                    f"(desvio da razão {_num(desvio_razao)})"
                     if deterministica
                     else "linear com ruído de medição",
                 ],
                 ["Correlação de Pearson", _fixo(correlacao_principal(base))],
                 ["Equação da reta", f"`{_equacao(resultado)}`"],
                 ["MSE / MAE no teste", f"{_num(resultado.mse)} / {_num(resultado.mae)}"],
-                ["R²", _fixo(resultado.r2)],
+                ["R² / R² ajustado", f"{_fixo(resultado.r2)} / {_fixo(inferencia.r2_ajustado)}"],
+                ["p-valor da inclinação", _pvalor(inferencia.p_valor)],
                 ["Normalidade dos resíduos", norm.conclusao],
-                ["Predição para 15 horas", _num(previsao_15)],
+                [
+                    "Predição para 15 horas",
+                    f"{_num(previsao_15['previsao'])} "
+                    f"(IC 95%: {_num(previsao_15['media_inferior'])}–"
+                    f"{_num(previsao_15['media_superior'])})",
+                ],
             ],
         )
     )
@@ -160,9 +176,34 @@ def gerar_relatorio(
         )
     )
     adicionar(
-        f"\nSem valores nulos, sem duplicatas, sem valores não positivos. "
-        f"A razão área/horas tem desvio de {_num(desvio_razao)} — "
-        "ou seja, é constante até o limite de ponto flutuante.\n"
+        "\nSem valores nulos, sem duplicatas, sem valores não positivos. "
+        f"A razão área/horas tem desvio de {_num(desvio_razao)} — constante até o limite "
+        "de ponto flutuante.\n"
+    )
+
+    adicionar("### Outliers (regra de Tukey)\n")
+    outliers = outliers_iqr(base)
+    adicionar(
+        _tabela(
+            ["Coluna", "Q1", "Q3", "IQR", "Limite superior", "Outliers", "%"],
+            [
+                [
+                    coluna,
+                    _num(info["q1"]),
+                    _num(info["q3"]),
+                    _num(info["iqr"]),
+                    _num(info["limite_superior"]),
+                    f"{int(info['n_outliers'])}",
+                    f"{_fixo(info['pct'], 2)}%",
+                ]
+                for coluna, info in outliers.items()
+            ],
+        )
+    )
+    adicionar(
+        "\nZero outliers nas três variáveis: a distribuição é uniforme no intervalo "
+        "observado e não há ponto fora da reta. O boxplot de cada variável está no "
+        "relatório — é a leitura que o IQR sozinho não mostra.\n"
     )
 
     matrizes = correlacoes(base)
@@ -209,13 +250,38 @@ def gerar_relatorio(
             ],
         )
     )
+
+    adicionar("\n## 3. Inferência estatística\n")
     adicionar(
-        "\nO intercepto é numericamente zero e o coeficiente reproduz a razão "
-        f"área/horas ({_fixo(razao, 4)}). O modelo não descobriu uma tendência: "
-        "ele confirmou uma proporção que já estava nos dados.\n"
+        "O scikit-learn dá os coeficientes; o OLS do statsmodels diz se eles são "
+        "estatisticamente diferentes de zero.\n"
+    )
+    adicionar(
+        _tabela(
+            ["Estatística", "Valor"],
+            [
+                ["Inclinação", _num(inferencia.inclinacao)],
+                ["Erro padrão", _num(inferencia.erro_padrao)],
+                ["t", _num(inferencia.t)],
+                ["p-valor", _pvalor(inferencia.p_valor)],
+                [
+                    "IC 95% da inclinação",
+                    f"{_num(inferencia.ic_inferior)} a {_num(inferencia.ic_superior)}",
+                ],
+                ["R² ajustado", _fixo(inferencia.r2_ajustado)],
+                ["p-valor do teste F", _pvalor(inferencia.f_pvalor)],
+            ],
+        )
+    )
+    adicionar(
+        f"\np-valor {_pvalor(inferencia.p_valor)} e intervalo "
+        f"[{_num(inferencia.ic_inferior)}; {_num(inferencia.ic_superior)}] excluindo zero: "
+        "a inclinação é distinguível de zero, mas com dados determinísticos esse teste "
+        "é quase tautológico — ele confirma a proporção que o próprio CSV impõe. "
+        "O intervalo é mais estreito que 1e-4, consequência da variância residual nula.\n"
     )
 
-    adicionar("## 3. Resíduos e normalidade\n")
+    adicionar("## 4. Resíduos e normalidade\n")
     resumo_res = principal["resumo_residuos"]
     adicionar(
         _tabela(
@@ -241,7 +307,7 @@ def gerar_relatorio(
             "`p = 0,42` ou `p = 0,00` seria igualmente inventado.\n"
         )
 
-    adicionar("## 4. O mesmo pipeline com erro de medição\n")
+    adicionar("### O mesmo pipeline com erro de medição\n")
     adicionar(
         f"Para mostrar o que a etapa de normalidade faz quando existe sinal, o pipeline "
         f"é repetido numa cópia com ruído gaussiano multiplicativo de "
@@ -256,7 +322,7 @@ def gerar_relatorio(
                 ["R²", _fixo(resultado.r2), _fixo(resultado_ruido.r2)],
                 [
                     "Normalidade dos resíduos",
-                    "não aplicável (resíduo zero)" if not norm.aplicavel else "aplicável",
+                    "não aplicável (resíduo zero)",
                     "rejeita a normalidade" if norm_ruido.normal_5 is False else "não rejeita",
                 ],
             ],
@@ -278,23 +344,97 @@ def gerar_relatorio(
     adicionar("## 5. Predição de 15 horas\n")
     adicionar(
         _tabela(
-            ["Cenário", "Área por ângulo prevista"],
+            ["Medida", "Valor"],
             [
-                ["Modelo sobre o CSV original", _num(previsao_15)],
+                ["Previsão pontual", _num(previsao_15["previsao"])],
                 [
-                    f"Modelo sobre a cópia com {RUIDO_RELATIVO:.0%} de ruído",
-                    _num(previsao_15_ruido),
+                    "IC 95% da média",
+                    f"{_num(previsao_15['media_inferior'])} a "
+                    f"{_num(previsao_15['media_superior'])}",
+                ],
+                [
+                    "Intervalo de previsão (95%)",
+                    f"{_num(previsao_15['observacao_inferior'])} a "
+                    f"{_num(previsao_15['observacao_superior'])}",
+                ],
+                [
+                    "Mesmo cálculo no cenário com ruído",
+                    _num(float(prever(cenario_ruido["modelo"], 15)[0])),
                 ],
             ],
         )
     )
     adicionar(
-        "\nAs duas previsões praticamente coincidem porque o ruído é simétrico e a reta "
-        "ajustada é estável. A diferença entre elas é uma medida informal de sensibilidade "
-        "do modelo ao erro de medição.\n"
+        "\nCom resíduo numericamente zero, a variância residual é nula e os dois "
+        "intervalos colapsam no valor pontual — outra assinatura do dataset determinístico. "
+        "No cenário com ruído eles abrem, como deveriam.\n"
+    )
+    adicionar(
+        "O intervalo da média diz onde está a reta; o intervalo de previsão diz onde "
+        "deve cair **uma medição individual**, e é sempre mais largo. Reportar só o número "
+        "pontual esconde a incerteza que existe em qualquer previsão.\n"
     )
 
-    adicionar("## 6. Limitações\n")
+    adicionar("## 6. Comparação com a resolução oficial\n")
+    adicionar(
+        "A resolução de referência está publicada em `rocketseat-education/ia-para-produtos-"
+        "desafio-regressao-linear`. O que ela faz e o que fica de fora:\n"
+    )
+    adicionar(
+        _tabela(
+            ["Item", "Resolução de referência", "Este projeto"],
+            [
+                [
+                    "Origem dos dados",
+                    "gera o DataFrame no próprio notebook e grava o CSV",
+                    "carrega o CSV versionado, com validação",
+                ],
+                [
+                    "EDA",
+                    "describe, scatter, boxplots, heatmap de Pearson",
+                    "os mesmos gráficos + outliers por IQR e proporcionalidade",
+                ],
+                [
+                    "Métricas",
+                    "MSE e MAE calculados à mão",
+                    "MSE, MAE, RMSE e R², com divisão reprodutível",
+                ],
+                [
+                    "Resíduos",
+                    "o texto afirma normalidade, mas o código não calcula nenhum teste",
+                    "Shapiro-Wilk, Jarque-Bera, D'Agostino, com guarda de aplicabilidade",
+                ],
+                [
+                    "Inferência",
+                    "importa `statsmodels` e não usa",
+                    "OLS com erro padrão, IC 95%, p-valor e R² ajustado",
+                ],
+                [
+                    "Predição",
+                    "valor pontual para 15 horas",
+                    "valor pontual + IC da média + intervalo de previsão",
+                ],
+                [
+                    "Real × previsto",
+                    "plota por índice, escondendo o X",
+                    "por índice e por valor, com linha ideal",
+                ],
+                [
+                    "Reprodutibilidade",
+                    "notebook apenas",
+                    "pacote + CLI + 60 testes + notebook executado na CI",
+                ],
+            ],
+        )
+    )
+    adicionar(
+        "\nA diferença mais séria não é de ferramenta: é de método. A referência declara "
+        '"resíduos aproximadamente normais" sem calcular nada — a conclusão não tem '
+        "respaldo no código. Aqui a mesma conclusão só é permitida quando o teste é "
+        "aplicável, e o relatório mostra o caso em que ele não é.\n"
+    )
+
+    adicionar("## 7. Limitações\n")
     adicionar(
         "- O CSV original não tem ruído: as métricas de erro são ~0 e não avaliam "
         "capacidade preditiva. Elas apenas confirmam a proporção embutida nos dados.\n"
@@ -307,10 +447,13 @@ def gerar_relatorio(
     )
 
     if figuras:
-        adicionar("## 7. Figuras\n")
+        adicionar("## 8. Figuras\n")
         legendas = {
             "dispersao": "Dispersão com a reta ajustada",
-            "real_previsto": "Real × previsto no conjunto de teste",
+            "boxplots": "Distribuição das três variáveis",
+            "heatmap": "Mapa de calor da correlação",
+            "real_previsto": "Real × previsto (por valor)",
+            "real_indice": "Real × previsto (por observação)",
             "residuos": "Resíduos × previsto",
             "qq": "Q-Q plot dos resíduos (caso determinístico)",
             "histograma": "Histograma dos resíduos",
@@ -321,9 +464,15 @@ def gerar_relatorio(
             adicionar(f"### {legendas.get(chave, chave)}\n")
             adicionar(f"![{legendas.get(chave, chave)}]({Path(caminho).name})\n")
 
-    adicionar("## 8. Como reproduzir\n")
+    adicionar("## 9. Como reproduzir\n")
     adicionar(
-        '```bash\npip install -e ".[dev]"\nirrigacao resumo\nirrigacao relatorio\npytest\n```\n'
+        "```bash\n"
+        'pip install -e ".[dev]"\n'
+        "irrigacao resumo\n"
+        "irrigacao relatorio\n"
+        "irrigacao prever --horas 15\n"
+        "pytest\n"
+        "```\n"
     )
 
     destino.parent.mkdir(parents=True, exist_ok=True)

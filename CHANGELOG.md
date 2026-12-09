@@ -6,6 +6,16 @@ projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+### Adicionado
+
+- Diagnóstico de outliers por IQR em todas as variáveis.
+- Inferência estatística com OLS: erro padrão, IC 95% da inclinação, p-valor,
+  teste F e R² ajustado.
+- Intervalo de confiança da média e intervalo de previsão de uma observação.
+- Comandos `irrigacao prever --horas N` e `irrigacao treinar` (persistência com joblib).
+- Figuras de boxplot, mapa de calor de correlação e real × previsto por observação.
+- Seção de comparação com a resolução oficial, com as lacunas documentadas.
+
 ## [0.1.0] - 2026-12-09
 
 ### Adicionado

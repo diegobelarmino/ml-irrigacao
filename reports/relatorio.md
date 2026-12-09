@@ -1,6 +1,6 @@
 # Análise de irrigação agrícola
 
-Pipeline completo sobre o CSV de irrigação: descritivas, correlação, regressão linear simples, avaliação, resíduos, normalidade e predição — com o que o dado real permite concluir e o que ele não permite.
+Pipeline completo sobre o CSV de irrigação: EDA, correlação, outliers, regressão linear, inferência estatística, resíduos, normalidade, intervalo de previsão e predição — com o que o dado permite concluir e o que ele não permite.
 
 ## Resumo
 
@@ -11,9 +11,10 @@ Pipeline completo sobre o CSV de irrigação: descritivas, correlação, regress
 | Correlação de Pearson | 1,000000 |
 | Equação da reta | `y = 66,6667x + 0,0000` |
 | MSE / MAE no teste | 2,16e-24 / 1,04e-12 |
-| R² | 1,000000 |
-| Normalidade dos resíduos | resíduos numericamente zero (desvio 1.20e-12): o modelo é exato e não há distribuição para testar |
-| Predição para 15 horas | 1.000,0000 |
+| R² / R² ajustado | 1,000000 / 1,000000 |
+| p-valor da inclinação | < 0,0001 |
+| Normalidade dos resíduos | resíduos numericamente zero (desvio 1,20e-12): o modelo é exato e não há distribuição para testar |
+| Predição para 15 horas | 1.000,0000 (IC 95%: 1.000,0000–1.000,0000) |
 
 > **Achado principal:** o CSV é determinístico — não há ruído de medição. `área por ângulo` é exatamente proporcional a `horas`, então R² = 1 e MSE ≈ 0 não são mérito do modelo: são consequência dos dados. A análise abaixo mostra isso explicitamente e repete o pipeline num cenário com erro de medição, que é onde as métricas e os testes de normalidade passam a significar algo.
 
@@ -25,7 +26,17 @@ Pipeline completo sobre o CSV de irrigação: descritivas, correlação, regress
 | area | 299 | 15.000,0000 | 8.645,8082 | 100,0000 | 15.000,0000 | 29.900,0000 |
 | area_angulo | 299 | 10.000,0000 | 5.763,8722 | 66,6667 | 10.000,0000 | 19.933,3333 |
 
-Sem valores nulos, sem duplicatas, sem valores não positivos. A razão área/horas tem desvio de 1,16e-14 — ou seja, é constante até o limite de ponto flutuante.
+Sem valores nulos, sem duplicatas, sem valores não positivos. A razão área/horas tem desvio de 1,16e-14 — constante até o limite de ponto flutuante.
+
+### Outliers (regra de Tukey)
+
+| Coluna | Q1 | Q3 | IQR | Limite superior | Outliers | % |
+| --- | --- | --- | --- | --- | --- | --- |
+| horas | 75,5000 | 224,5000 | 149,0000 | 448,0000 | 0 | 0,00% |
+| area | 7.550,0000 | 22.450,0000 | 14.900,0000 | 44.800,0000 | 0 | 0,00% |
+| area_angulo | 5.033,3333 | 14.966,6667 | 9.933,3333 | 29.866,6667 | 0 | 0,00% |
+
+Zero outliers nas três variáveis: a distribuição é uniforme no intervalo observado e não há ponto fora da reta. O boxplot de cada variável está no relatório — é a leitura que o IQR sozinho não mostra.
 
 ### Correlação
 
@@ -50,9 +61,23 @@ Divisão: 239 para treino e 60 para teste (20%, semente 42). A divisão é aleat
 | RMSE | 1,47e-12 |
 | R² | 1,000000 |
 
-O intercepto é numericamente zero e o coeficiente reproduz a razão área/horas (66,6667). O modelo não descobriu uma tendência: ele confirmou uma proporção que já estava nos dados.
+## 3. Inferência estatística
 
-## 3. Resíduos e normalidade
+O scikit-learn dá os coeficientes; o OLS do statsmodels diz se eles são estatisticamente diferentes de zero.
+
+| Estatística | Valor |
+| --- | --- |
+| Inclinação | 66,6667 |
+| Erro padrão | 8,39e-16 |
+| t | 79.474.480.622.064.704,0000 |
+| p-valor | < 0,0001 |
+| IC 95% da inclinação | 66,6667 a 66,6667 |
+| R² ajustado | 1,000000 |
+| p-valor do teste F | < 0,0001 |
+
+p-valor < 0,0001 e intervalo [66,6667; 66,6667] excluindo zero: a inclinação é distinguível de zero, mas com dados determinísticos esse teste é quase tautológico — ele confirma a proporção que o próprio CSV impõe. O intervalo é mais estreito que 1e-4, consequência da variância residual nula.
+
+## 4. Resíduos e normalidade
 
 | Estatística | Valor |
 | --- | --- |
@@ -64,11 +89,11 @@ O intercepto é numericamente zero e o coeficiente reproduz a razão área/horas
 | assimetria | 0,2923 |
 | curtose | 3,0072 |
 
-**Testes de normalidade:** resíduos numericamente zero (desvio 1.20e-12): o modelo é exato e não há distribuição para testar.
+**Testes de normalidade:** resíduos numericamente zero (desvio 1,20e-12): o modelo é exato e não há distribuição para testar.
 
 Um teste de normalidade compara a forma dos resíduos com a curva normal. Aqui os resíduos são zero (diferença de arredondamento), então não existe distribuição para comparar: o p-valor seria artefato numérico. Reportar `p = 0,42` ou `p = 0,00` seria igualmente inventado.
 
-## 4. O mesmo pipeline com erro de medição
+### O mesmo pipeline com erro de medição
 
 Para mostrar o que a etapa de normalidade faz quando existe sinal, o pipeline é repetido numa cópia com ruído gaussiano multiplicativo de 5% (semente fixa, documentada em `dados.py`).
 
@@ -85,29 +110,62 @@ O diagnóstico aponta o próximo passo: modelar `log(área)` ou usar mínimos qu
 
 ## 5. Predição de 15 horas
 
-| Cenário | Área por ângulo prevista |
+| Medida | Valor |
 | --- | --- |
-| Modelo sobre o CSV original | 1.000,0000 |
-| Modelo sobre a cópia com 5% de ruído | 1.015,7639 |
+| Previsão pontual | 1.000,0000 |
+| IC 95% da média | 1.000,0000 a 1.000,0000 |
+| Intervalo de previsão (95%) | 1.000,0000 a 1.000,0000 |
+| Mesmo cálculo no cenário com ruído | 1.015,7639 |
 
-As duas previsões praticamente coincidem porque o ruído é simétrico e a reta ajustada é estável. A diferença entre elas é uma medida informal de sensibilidade do modelo ao erro de medição.
+Com resíduo numericamente zero, a variância residual é nula e os dois intervalos colapsam no valor pontual — outra assinatura do dataset determinístico. No cenário com ruído eles abrem, como deveriam.
 
-## 6. Limitações
+O intervalo da média diz onde está a reta; o intervalo de previsão diz onde deve cair **uma medição individual**, e é sempre mais largo. Reportar só o número pontual esconde a incerteza que existe em qualquer previsão.
+
+## 6. Comparação com a resolução oficial
+
+A resolução de referência está publicada em `rocketseat-education/ia-para-produtos-desafio-regressao-linear`. O que ela faz e o que fica de fora:
+
+| Item | Resolução de referência | Este projeto |
+| --- | --- | --- |
+| Origem dos dados | gera o DataFrame no próprio notebook e grava o CSV | carrega o CSV versionado, com validação |
+| EDA | describe, scatter, boxplots, heatmap de Pearson | os mesmos gráficos + outliers por IQR e proporcionalidade |
+| Métricas | MSE e MAE calculados à mão | MSE, MAE, RMSE e R², com divisão reprodutível |
+| Resíduos | o texto afirma normalidade, mas o código não calcula nenhum teste | Shapiro-Wilk, Jarque-Bera, D'Agostino, com guarda de aplicabilidade |
+| Inferência | importa `statsmodels` e não usa | OLS com erro padrão, IC 95%, p-valor e R² ajustado |
+| Predição | valor pontual para 15 horas | valor pontual + IC da média + intervalo de previsão |
+| Real × previsto | plota por índice, escondendo o X | por índice e por valor, com linha ideal |
+| Reprodutibilidade | notebook apenas | pacote + CLI + 60 testes + notebook executado na CI |
+
+A diferença mais séria não é de ferramenta: é de método. A referência declara "resíduos aproximadamente normais" sem calcular nada — a conclusão não tem respaldo no código. Aqui a mesma conclusão só é permitida quando o teste é aplicável, e o relatório mostra o caso em que ele não é.
+
+## 7. Limitações
 
 - O CSV original não tem ruído: as métricas de erro são ~0 e não avaliam capacidade preditiva. Elas apenas confirmam a proporção embutida nos dados.
 - O ruído sintético é gaussiano e multiplicativo. Ruído real de campo costuma ter outliers, sazonalidade e erro correlacionado com a hora do dia.
 - O modelo tem uma única variável. Em irrigação real, entram tipo de solo, cultura, evapotranspiração e clima — e a relação deixa de ser uma reta.
 - Predição fora do intervalo observado (1 a 299 horas) é extrapolação: a reta continua, a física pode não continuar.
 
-## 7. Figuras
+## 8. Figuras
 
 ### Dispersão com a reta ajustada
 
 ![Dispersão com a reta ajustada](dispersao.png)
 
-### Real × previsto no conjunto de teste
+### Distribuição das três variáveis
 
-![Real × previsto no conjunto de teste](real_previsto.png)
+![Distribuição das três variáveis](boxplots.png)
+
+### Mapa de calor da correlação
+
+![Mapa de calor da correlação](heatmap_correlacao.png)
+
+### Real × previsto (por observação)
+
+![Real × previsto (por observação)](real_previsto_indice.png)
+
+### Real × previsto (por valor)
+
+![Real × previsto (por valor)](real_previsto.png)
 
 ### Resíduos × previsto
 
@@ -129,12 +187,13 @@ As duas previsões praticamente coincidem porque o ruído é simétrico e a reta
 
 ![Q-Q dos resíduos com ruído](qq_residuos_com_ruido.png)
 
-## 8. Como reproduzir
+## 9. Como reproduzir
 
 ```bash
 pip install -e ".[dev]"
 irrigacao resumo
 irrigacao relatorio
+irrigacao prever --horas 15
 pytest
 ```
 

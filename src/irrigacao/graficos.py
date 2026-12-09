@@ -128,6 +128,65 @@ def histograma_residuos(
     return _salvar(fig, destino)
 
 
+def boxplots(base: pd.DataFrame, destino: Path) -> Path:
+    """Distribuição das três variáveis, uma por eixo — outliers ficam visíveis."""
+    _estilo()
+    fig, eixos = plt.subplots(1, 3, figsize=(11, 4))
+    for eixo, coluna in zip(eixos, base.columns, strict=True):
+        eixo.boxplot(
+            base[coluna].astype(float),
+            orientation="vertical",
+            patch_artist=True,
+            widths=0.5,
+        )
+        eixo.set_title(coluna)
+        eixo.set_ylabel("valor")
+        eixo.grid(axis="y", linestyle=":", alpha=0.6)
+    fig.suptitle("Distribuição das variáveis (regra de Tukey)")
+    return _salvar(fig, destino)
+
+
+def heatmap_correlacao(base: pd.DataFrame, destino: Path) -> Path:
+    """Mapa de calor da correlação de Pearson, com valores anotados."""
+    _estilo()
+    matriz = base.corr(method="pearson")
+    fig, eixo = plt.subplots(figsize=(6.5, 5))
+    imagem = eixo.imshow(matriz, cmap="YlGn", vmin=-1, vmax=1)
+    eixo.set_xticks(range(len(matriz)))
+    eixo.set_yticks(range(len(matriz)))
+    eixo.set_xticklabels(matriz.columns, rotation=30, ha="right")
+    eixo.set_yticklabels(matriz.index)
+    for linha in range(len(matriz)):
+        for coluna in range(len(matriz)):
+            eixo.text(
+                coluna,
+                linha,
+                f"{matriz.iloc[linha, coluna]:.4f}",
+                ha="center",
+                va="center",
+                fontsize=9,
+                color="#1b1b1b",
+            )
+    fig.colorbar(imagem, ax=eixo, shrink=0.8)
+    eixo.set_title("Correlação de Pearson")
+    return _salvar(fig, destino)
+
+
+def real_previsto_indice(real: np.ndarray, previsto: np.ndarray, destino: Path) -> Path:
+    """Real e previsto por posição no conjunto de teste (visão do enunciado)."""
+    _estilo()
+    fig, eixo = plt.subplots(figsize=(10, 4.8))
+    indices = range(len(real))
+    eixo.plot(indices, real, "o", color=VERDE, markersize=5, label="Real")
+    eixo.plot(indices, previsto, "x", color=TERRA, markersize=7, label="Previsto")
+    eixo.set_title("Valores reais e previstos por observação de teste")
+    eixo.set_xlabel("Observação")
+    eixo.set_ylabel("Área irrigada por ângulo")
+    eixo.grid(linestyle=":", alpha=0.6)
+    eixo.legend(frameon=False)
+    return _salvar(fig, destino)
+
+
 def gerar_todas(
     base: pd.DataFrame,
     ruidosa: pd.DataFrame,
@@ -142,6 +201,9 @@ def gerar_todas(
     pasta = Path(pasta)
     return {
         "dispersao": dispersao(base, coeficiente, intercepto, pasta / "dispersao.png"),
+        "boxplots": boxplots(base, pasta / "boxplots.png"),
+        "heatmap": heatmap_correlacao(base, pasta / "heatmap_correlacao.png"),
+        "real_indice": real_previsto_indice(real, previsto, pasta / "real_previsto_indice.png"),
         "real_previsto": real_versus_previsto(real, previsto, pasta / "real_previsto.png"),
         "residuos": residuos_versus_previsto(previsto, residuos, pasta / "residuos.png"),
         "qq": qq_plot(residuos, pasta / "qq_residuos.png"),

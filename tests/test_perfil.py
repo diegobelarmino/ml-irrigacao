@@ -1,6 +1,12 @@
 import pytest
 
-from irrigacao.perfil import correlacao_principal, correlacoes, descritivas, proporcionalidade
+from irrigacao.perfil import (
+    correlacao_principal,
+    correlacoes,
+    descritivas,
+    outliers_iqr,
+    proporcionalidade,
+)
 
 
 class TestDescritivas:
@@ -50,3 +56,24 @@ class TestProporcionalidade:
 
         assert resumo["std"] < 1e-9
         assert resumo["mean"] == pytest.approx(200 / 3, rel=1e-12)
+
+
+class TestOutliers:
+    def test_base_deterministica_nao_tem_outlier(self, base):
+        info = outliers_iqr(base)
+
+        assert set(info) == {"horas", "area", "area_angulo"}
+        assert all(dados["n_outliers"] == 0 for dados in info.values())
+
+    def test_limites_coerentes(self, base):
+        info = outliers_iqr(base)["horas"]
+
+        assert info["limite_inferior"] < info["q1"] < info["q3"] < info["limite_superior"]
+
+    def test_outlier_artificial_e_detectado(self, base):
+        com_outlier = base.copy()
+        com_outlier.loc[0, "area_angulo"] = 1_000_000
+
+        info = outliers_iqr(com_outlier)["area_angulo"]
+
+        assert info["n_outliers"] == 1
