@@ -7,7 +7,7 @@ name = "ml-irrigacao"
 version = "0.1.0"
 description = "Sistema de análise de irrigação agrícola: EDA, correlação, regressão linear, resíduos e predição"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = { text = "MIT" }
 authors = [{ name = "Diego Belarmino" }]
 dependencies = [
