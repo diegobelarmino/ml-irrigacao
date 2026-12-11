@@ -32,7 +32,7 @@ projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 - Relatório em Markdown e sete figuras geradas por código.
 - CLI `irrigacao resumo` e `irrigacao relatorio`.
 - Notebook executável validado pela CI.
-- 46 testes e CI em Python 3.10–3.13.
+- 46 testes e CI em Python 3.12–3.13.
 
 [Não lançado]: https://github.com/diegobelarmino/ml-irrigacao/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/diegobelarmino/ml-irrigacao/releases/tag/v0.1.0
